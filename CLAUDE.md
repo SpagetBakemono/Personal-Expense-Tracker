@@ -88,6 +88,12 @@ fix it in the same change that makes it stale.
   Accounts rows (Disconnect lives on the account's Edit page), 44px flat
   form controls, friendly 404/500 pages (`error.html`), chart category
   colors as `var(--cat-N)`. Keep the two in step when changing UI.
+- Clearbook-Local (../Clearbook-Local) is the shareable Mac-app edition
+  of this tracker (own Plaid keys via a setup screen, data in
+  ~/Library/Application Support/Clearbook). Port every UI *and* bank-sync
+  change there too -- multi-user, so scope any new query to
+  `account.user_id` / `owned_account_ids` -- then rebuild its zip with
+  `build_mac_app.sh`. It was fully in step as of 2026-10-28.
 - The user prefers few words in the UI; don't add explanatory copy.
 - An eye toggle hides the total balance (Dashboard) and the balance chart
   (Trends): `data-hide-balance` on `<html>`, set from localStorage by
