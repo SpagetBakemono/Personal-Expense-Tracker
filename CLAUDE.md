@@ -150,6 +150,13 @@ flowed). What keeps that safe:
   so it first lands as an expense; the card's payment credit then converts
   it). A card payment credit is never treated as a refund.
 
+After a background sync with at least one account synced,
+`app/snapshot.py` writes `expense-tracker-snapshot.json` (schema_version 1,
+read by the user's Claude Duet dashboard) to `SNAPSHOT_DIR` from `.env` --
+skipped if unset/missing, never raises. Figures must match the Dashboard
+and Trends to the cent (it rounds like the `money` filter); aggregates and
+display text only -- no tokens, Plaid ids, account ids or masks.
+
 Anything before an account's `opening_balance_date` is ignored. Two
 earlier import paths were removed once every bank account was on Plaid:
 a Chrome capture extension, and Gemini-parsed statement paste with a

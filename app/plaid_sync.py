@@ -576,11 +576,18 @@ def sync_all_linked_accounts() -> None:
         accounts = db.scalars(
             select(Account).where(Account.plaid_access_token.isnot(None))
         ).all()
+        synced = 0
         for account in accounts:
             error = sync_account_recording_errors(db, account)
             print(f"[plaid] {account.name}: {'FAILED -- ' + error if error else 'synced'}", flush=True)
+            synced += error is None
     finally:
         db.close()
+    if synced:
+        # Snapshot for the Claude Duet dashboard (app/snapshot.py); never raises.
+        from app.snapshot import export_snapshot
+
+        export_snapshot()
 
 
 def sync_periodically() -> None:
