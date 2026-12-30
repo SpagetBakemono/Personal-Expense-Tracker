@@ -1,6 +1,6 @@
 from datetime import date
 
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -32,6 +32,13 @@ def manual_page(request: Request, db: Session):
     )
 
 
+def _check_two_accounts(account_id: int, to_account_id: int | None) -> None:
+    """A transfer from an account to itself cancels out, silently hiding
+    the money that moved."""
+    if account_id == to_account_id:
+        raise HTTPException(status_code=400, detail="Choose two different accounts.")
+
+
 @router.get("/manual")
 def manual(request: Request, db: Session = Depends(get_db)):
     return manual_page(request, db)
@@ -58,13 +65,15 @@ def create_transaction(
     db: Session = Depends(get_db),
 ):
     txn_type = TransactionType(type)
+    to_id = int(to_account_id) if (txn_type == TransactionType.TRANSFER and to_account_id) else None
+    _check_two_accounts(account_id, to_id)
 
     txn = Transaction(
         date=date.fromisoformat(date_),
         amount=amount,
         type=txn_type,
         account_id=account_id,
-        to_account_id=int(to_account_id) if (txn_type == TransactionType.TRANSFER and to_account_id) else None,
+        to_account_id=to_id,
         category_id=int(category_id) if category_id else None,
         note=note.strip() or None,
         reimbursable=bool(reimbursable) and txn_type == TransactionType.EXPENSE,
@@ -123,14 +132,19 @@ def update_transaction(
 
     txn_type = TransactionType(type)
     was_reimbursable = txn.reimbursable
+    to_id = int(to_account_id) if (txn_type == TransactionType.TRANSFER and to_account_id) else None
+    _check_two_accounts(account_id, to_id)
+    if txn.type == TransactionType.INCOME and to_id == txn.account_id and not txn.plaid_pair_transaction_id:
+        # Money the bank showed arriving here is really a transfer in (a
+        # card payment). Its bank id belongs to the receiving side, which
+        # leaves the paying side free to be matched when that one syncs.
+        txn.plaid_pair_transaction_id, txn.plaid_transaction_id = txn.plaid_transaction_id, None
 
     txn.date = date.fromisoformat(date_)
     txn.amount = amount
     txn.type = txn_type
     txn.account_id = account_id
-    txn.to_account_id = (
-        int(to_account_id) if (txn_type == TransactionType.TRANSFER and to_account_id) else None
-    )
+    txn.to_account_id = to_id
     txn.category_id = int(category_id) if category_id else None
     txn.note = note.strip() or None
     txn.reimbursable = bool(reimbursable) and txn_type == TransactionType.EXPENSE

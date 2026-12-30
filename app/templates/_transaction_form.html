@@ -39,7 +39,7 @@
       <label for="account_id" id="account_label">Account</label>
       <select id="account_id" name="account_id" required>
         {% for a in accounts %}
-        <option value="{{ a.id }}" {{ "selected" if (txn and txn.account_id == a.id) or (prefill and prefill.account_id == a.id) else "" }}>{{ a.name }}</option>
+        <option value="{{ a.id }}" data-type="{{ a.type.value }}" {{ "selected" if (txn and txn.account_id == a.id) or (prefill and prefill.account_id == a.id) else "" }}>{{ a.name }}</option>
         {% endfor %}
       </select>
     </div>
@@ -58,6 +58,7 @@
     <div id="to_account_field">
       <label for="to_account_id">To account</label>
       <select id="to_account_id" name="to_account_id">
+        <option value="">(not set)</option>
         {% for a in accounts %}
         <option value="{{ a.id }}" {{ "selected" if txn and txn.to_account_id == a.id else "" }}>{{ a.name }}</option>
         {% endfor %}
@@ -107,7 +108,29 @@
     show("flags_field", !transfer);
     document.getElementById("account_label").textContent = transfer ? "From account" : "Account";
   }
-  document.querySelectorAll('input[name="type"]').forEach(function (r) { r.addEventListener("change", update); });
+  var from = document.getElementById("account_id"), to = document.getElementById("to_account_id");
+  function checkAccounts() {
+    var transfer = document.getElementById("type_transfer").checked;
+    to.setCustomValidity(transfer && to.value && to.value === from.value ? "Choose two different accounts." : "");
+  }
+  var was = document.querySelector('input[name="type"]:checked').value;
+  document.querySelectorAll('input[name="type"]').forEach(function (r) {
+    r.addEventListener("change", function () {
+      // Money that came in becomes a transfer *into* that account, from
+      // checking -- e.g. a card payment.
+      if (r.value === "transfer" && was === "income" && !to.value) {
+        var payer = Array.prototype.find.call(from.options, function (o) {
+          return o.dataset.type === "checking" && o.value !== from.value;
+        });
+        if (payer) { to.value = from.value; from.value = payer.value; }
+      }
+      was = r.value;
+      update();
+      checkAccounts();
+    });
+  });
+  from.addEventListener("change", checkAccounts);
+  to.addEventListener("change", checkAccounts);
   update();
 })();
 </script>
