@@ -7,6 +7,7 @@
 <p class="stat-sub" style="margin: 0 0 8px;">{{ note }}</p>
 {% endfor %}
 {% if balances %}
+<div class="card table-card">
 <table class="accounts-table">
   <thead><tr><th>Name</th><th>Type</th><th class="num">Opening balance</th><th class="num">Balance</th><th>Bank sync</th><th></th></tr></thead>
   <tbody>
@@ -41,6 +42,7 @@
     {% endfor %}
   </tbody>
 </table>
+</div>
 
 <script src="https://cdn.plaid.com/link/v2/stable/link-initialize.js"></script>
 <script>

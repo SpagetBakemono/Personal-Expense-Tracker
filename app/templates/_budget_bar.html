@@ -1,0 +1,4 @@
+{# Progress toward the living budget: needs `spent` and `budget`. #}
+{% set _left = budget - spent %}
+<div class="budget-track"><div class="budget-fill {{ 'is-over' if _left < 0 }}" style="width: {{ [[spent / budget * 100, 0]|max, 100]|min|round(1) }}%"></div></div>
+<p class="tile-sub"><span class="{{ 'negative' if _left < 0 }}">{{ _left|abs|money }} {{ "over" if _left < 0 else "left" }}</span></p>

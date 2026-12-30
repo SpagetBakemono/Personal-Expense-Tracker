@@ -1,0 +1,31 @@
+{# Month heading: [<] [December 2026 v] [>], plus an account picker when
+   the page passes `balances`. The including page sets `period_path`. #}
+{% set _qs = "&account_id=" ~ selected_account_id if selected_account_id else "" %}
+<form class="period-bar" method="get" action="{{ period_path }}">
+  <div class="period-month">
+    {% if prev_month_value %}
+    <a href="{{ period_path }}?month={{ prev_month_value }}{{ _qs }}" class="round-btn" aria-label="Previous month">&larr;</a>
+    {% endif %}
+    <label class="visually-hidden" for="month">Month</label>
+    <select id="month" name="month" class="month-select" onchange="this.form.submit()">
+      {% for opt in month_options %}
+      <option value="{{ opt.value }}" {{ "selected" if opt.value == month_value }}>{{ opt.label }}</option>
+      {% endfor %}
+    </select>
+    {% if next_month_value %}
+    <a href="{{ period_path }}?month={{ next_month_value }}{{ _qs }}" class="round-btn" aria-label="Next month">&rarr;</a>
+    {% endif %}
+  </div>
+  {% if balances %}
+  <div>
+    <label class="visually-hidden" for="account_id">Account</label>
+    <select id="account_id" name="account_id" class="pill-select" onchange="this.form.submit()">
+      <option value="" {{ "selected" if not selected_account }}>All accounts</option>
+      {% for account, _ in balances %}
+      <option value="{{ account.id }}" {{ "selected" if selected_account and account.id == selected_account.id }}>{{ account.name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  {% endif %}
+  <noscript><button type="submit">Update</button></noscript>
+</form>

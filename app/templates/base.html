@@ -14,10 +14,11 @@
       {% set _path = request.url.path %}
       <a href="/" {{ 'class=active' if _path == '/' }}>Dashboard</a>
       <a href="/trends" {{ 'class=active' if _path.startswith('/trends') }}>Trends</a>
+      <a href="/flow" {{ 'class=active' if _path.startswith('/flow') }}>Flow</a>
       <a href="/accounts" {{ 'class=active' if _path.startswith('/accounts') }}>Accounts</a>
       <a href="/manual" {{ 'class=active' if _path.startswith('/manual') or _path.startswith('/transactions') }}>Manual</a>
-      <span class="topbar-user">{% include "_theme_toggle.html" %}</span>
     </nav>
+    <div class="topbar-user">{% include "_theme_toggle.html" %}</div>
   </header>
   <main class="container">
     {% with messages = get_flashed_messages() if get_flashed_messages is defined else [] %}

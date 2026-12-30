@@ -1,4 +1,5 @@
 from datetime import date
+from decimal import Decimal
 
 from dateutil.relativedelta import relativedelta
 from fastapi import APIRouter, Depends, Request
@@ -6,14 +7,16 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import Transaction
+from app.models import AccountType, Transaction
 from app.services import (
     get_all_balances,
+    get_balance_history,
+    get_budget,
+    get_category_tiles,
+    get_month_options,
     get_month_summary,
     get_pending_reimbursements,
     get_total_balance,
-    get_trailing_average_expense,
-    get_trailing_average_income,
     relative_time,
 )
 from app.plaid_sync import get_last_synced, get_sync_alerts
@@ -59,43 +62,31 @@ def dashboard(
     # URL) falls back to unfiltered rather than silently showing nothing.
     effective_account_id = selected_account.id if selected_account else None
 
-    # Months to offer in the picker: from the first transaction to now,
-    # newest first, labeled in words ("October 2026", not "2026-10").
     first_txn = db.scalar(select(func.min(Transaction.date)))
     first_month = date(first_txn.year, first_txn.month, 1) if first_txn else this_month
-    month_options = []
-    m = this_month
-    while m >= min(first_month, selected_month):
-        month_options.append({"value": m.strftime("%Y-%m"), "label": m.strftime("%B %Y")})
-        m -= relativedelta(months=1)
+    prev_month = selected_month - relativedelta(months=1)
+    next_month = selected_month + relativedelta(months=1)
 
     summary = get_month_summary(
         db, selected_month.year, selected_month.month, effective_account_id
     )
+    previous = get_month_summary(db, prev_month.year, prev_month.month, effective_account_id)
 
-    expense_avg, expense_avg_months = get_trailing_average_expense(
-        db, account_id=effective_account_id, as_of=selected_month
-    )
-    living_expense_avg, living_expense_avg_months = get_trailing_average_expense(
-        db, account_id=effective_account_id, living_only=True, as_of=selected_month
-    )
-    income_avg, income_avg_months = get_trailing_average_income(
-        db, account_id=effective_account_id, as_of=selected_month
-    )
-    living_income_avg, living_income_avg_months = get_trailing_average_income(
-        db, account_id=effective_account_id, living_only=True, as_of=selected_month
-    )
-
-    pending = get_pending_reimbursements(db, effective_account_id)
+    cards = [(a, b) for a, b in balances if a.type == AccountType.CREDIT_CARD]
+    # Drawn back to front: the biggest three, with the one you're filtering
+    # by (if any) in front.
+    card_stack = sorted(
+        (c for c in cards if c[1] > 0 or c[0].id == effective_account_id),
+        key=lambda c: (c[0].id == effective_account_id, c[1]),
+    )[-3:]
+    # The last few months, one bar a day (charts.js draws it).
+    balance_days = [
+        {"date": p["date"].isoformat(), "balance": float(p["balance"])}
+        for p in get_balance_history(
+            db, max(first_month, this_month - relativedelta(months=3)), this_month, "day"
+        )
+    ]
     last_synced = get_last_synced(db)
-
-    max_category = max(summary["by_category"].values()) if summary["by_category"] else 1
-    max_category_living = (
-        max(summary["by_category_living"].values()) if summary["by_category_living"] else 1
-    )
-
-    prev_month = selected_month - relativedelta(months=1)
-    next_month = selected_month + relativedelta(months=1)
 
     return templates.TemplateResponse(
         request,
@@ -106,27 +97,27 @@ def dashboard(
             "total_balance": total_balance,
             "selected_account_id": effective_account_id,
             "selected_account": selected_account,
-            "expense_avg": expense_avg,
-            "expense_avg_months": expense_avg_months,
-            "living_expense_avg": living_expense_avg,
-            "living_expense_avg_months": living_expense_avg_months,
-            "income_avg": income_avg,
-            "income_avg_months": income_avg_months,
-            "living_income_avg": living_income_avg,
-            "living_income_avg_months": living_income_avg_months,
-            "pending": pending,
-            "max_category": max_category,
-            "max_category_living": max_category_living,
+            "has_cards": bool(cards),
+            "cards_owed": sum((b for _, b in cards), Decimal(0)),
+            "card_stack": card_stack,
+            "charts": {"balance_days": balance_days},
+            "scopes": [
+                ("dash_living", summary["living_expenses"], summary["living_income"], summary["living_net"],
+                 get_category_tiles(summary["by_category_living"], previous["by_category_living"])),
+                ("dash_total", summary["expenses"], summary["income"], summary["net"],
+                 get_category_tiles(summary["by_category"], previous["by_category"])),
+            ],
+            # The budget covers every account, so it's only shown for all of them.
+            "budget": None if effective_account_id else get_budget(db, selected_month),
+            "pending": get_pending_reimbursements(db, effective_account_id),
             "sync_alerts": get_sync_alerts(db),
             "last_synced": relative_time(last_synced) if last_synced else None,
-            "month_name": selected_month.strftime("%B %Y"),
+            "month_name": selected_month.strftime("%B"),
             "month_value": selected_month.strftime("%Y-%m"),
-            "prev_month_value": prev_month.strftime("%Y-%m"),
-            "next_month_value": next_month.strftime("%Y-%m"),
-            "current_month_value": this_month.strftime("%Y-%m"),
-            "is_current_month": selected_month == this_month,
-            "month_options": month_options,
-            "has_prev_month": selected_month > first_month,
+            "prev_month_value": prev_month.strftime("%Y-%m") if selected_month > first_month else None,
+            "next_month_value": next_month.strftime("%Y-%m") if selected_month < this_month else None,
+            "prev_month_name": prev_month.strftime("%b"),
+            "month_options": get_month_options(min(first_month, selected_month), this_month),
             # Transactions list: the 10 most recent, or every one (?all=1).
             "show_all_transactions": bool(all),
             "recent_limit": 10,

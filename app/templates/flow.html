@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Flow{% endblock %}
+{% block content %}
+{% set period_path = "/flow" %}
+{% include "_period.html" %}
+
+{% if month_value != "all" %}
+<section class="card budget-card" id="budget">
+  <div class="budget-main">
+    <p class="tile-label">Living budget</p>
+    {% if budget %}
+    <p class="tile-value">{{ living_spent|money_split }} <span class="budget-of">of {{ budget|money }}</span></p>
+    {% set spent = living_spent %}{% include "_budget_bar.html" %}
+    {% else %}
+    <p class="tile-value">{{ living_spent|money_split }} <span class="budget-of">spent</span></p>
+    {% endif %}
+  </div>
+  <form class="budget-form" method="post" action="/budget">
+    <input type="hidden" name="month" value="{{ month_value }}">
+    <div>
+      <label for="budget_amount">Budget from {{ month_name }}</label>
+      <input id="budget_amount" name="amount" type="number" inputmode="decimal" min="0" max="999999999" step="0.01" placeholder="0.00" value="{{ budget if budget else '' }}">
+    </div>
+    <button type="submit">Save</button>
+  </form>
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>Where your money goes</h2>
+  {% if charts.flow.total %}
+  <div class="flow-scroll"><div class="chart flow-chart" data-chart="sankey" data-key="flow"></div></div>
+  {% else %}
+  <p class="empty">Nothing to show for this month yet.</p>
+  {% endif %}
+</section>
+
+<script type="application/json" id="chart-data">{{ charts|tojson }}</script>
+<script src="/static/charts.js?v={{ static_version('charts.js') }}"></script>
+{% endblock %}

@@ -1,9 +1,10 @@
-/* Trends charts: stacked monthly bars and a balance line, drawn as plain
-   SVG from the JSON blob in #chart-data (see app/routers/trends.py).
+/* Every chart in the app -- Trends' stacked bars and balance line, the
+   Dashboard's daily balance bars, Flow's Sankey -- drawn as plain SVG
+   from the page's JSON blob in #chart-data.
    Deliberately no third-party chart library -- this app holds bank
    tokens, so it loads no code it doesn't ship itself.
 
-   Every chart has a real Y-axis (nice round ticks + faint gridlines) and
+   Every bar/line chart has a real Y-axis (nice round ticks + faint gridlines) and
    a hover tooltip. Bars stack in the series' fixed legend order, the
    order the category palette was validated for (services.py). The
    balance line's Y-axis starts at $0; the mouse wheel zooms its floor up
@@ -272,9 +273,132 @@
 
   function maxFloorOf(container) { return container._maxFloor || 0; }
 
+  // Dashboard: one thin bar per day, on the gradient panel.
+  function renderDays(container, points) {
+    var width = container.clientWidth;
+    if (!width || !points.length) return;
+    container.innerHTML = "";
+    var H = 210, left = 44, bottom = 24, top = 8;
+    var values = points.map(function (p) { return p.balance; });
+    var ticks = niceTicks(Math.min(0, Math.min.apply(null, values)), Math.max.apply(null, values.concat([1])));
+    var lo = ticks[0], hi = ticks[ticks.length - 1];
+    var y = function (v) { return top + (1 - (v - lo) / (hi - lo)) * (H - top - bottom); };
+    var step = (width - left) / points.length;
+    var svg = el("svg", { width: width, height: H, class: "chart-svg", role: "img", "aria-label": "Balance by day" }, container);
+    ticks.forEach(function (t) {
+      el("line", { x1: left, x2: width, y1: y(t), y2: y(t), class: "grid" }, svg);
+      el("text", { x: left - 8, y: y(t) + 4, class: "axis-label", "text-anchor": "end" }, svg).textContent = axisMoney(t, hi);
+    });
+    var bars = points.map(function (p, i) {
+      if (p.date.slice(8) === "01" && left + i * step < width - 24) {
+        el("text", { x: left + i * step, y: H - 6, class: "axis-label" }, svg).textContent =
+          new Date(p.date + "T12:00:00").toLocaleDateString("en-US", { month: "short" });
+      }
+      return el("rect", {
+        x: left + i * step + step * 0.15, width: step * 0.7, rx: Math.min(1.5, step * 0.3),
+        y: Math.min(y(p.balance), y(0)), height: Math.max(1, Math.abs(y(p.balance) - y(0))), class: "day-bar",
+      }, svg);
+    });
+    var tip = tooltip(container), active = null;
+    function clear() { if (active) active.classList.remove("is-active"); active = null; tip.style.display = "none"; }
+    svg.addEventListener("mousemove", function (ev) {
+      var px = ev.clientX - svg.getBoundingClientRect().left;
+      var i = Math.floor((px - left) / step);
+      clear();
+      if (i < 0 || i >= points.length) return;
+      active = bars[i];
+      active.classList.add("is-active");
+      tip.innerHTML = '<div class="tip-head">' + money(points[i].balance, true) + "</div>" + fmtDate(points[i].date);
+      placeTip(tip, container, px, y(points[i].balance));
+    });
+    svg.addEventListener("mouseleave", clear);
+  }
+
+  // Flow: sources -> total -> living / non-living / saved -> categories.
+  // Band and node heights share one scale, so thickness is money; every
+  // node also gets at least a label's worth of room.
+  function renderSankey(container, data) {
+    var width = container.clientWidth;
+    if (!width) return;
+    container.innerHTML = "";
+    var NODE = 12, LABEL = 32, GAP = 10, FLOW = 340, SIDE = 140, TOP = 8;
+    var scale = FLOW / data.total;
+    var sum = function (rows) { return rows.reduce(function (s, r) { return s + r.value; }, 0); };
+
+    var groups = [
+      { label: "Living", kind: "living", children: data.living, value: sum(data.living) },
+      { label: "Non-living", kind: "nonliving", children: data.non_living, value: sum(data.non_living) },
+      { label: "Saved", kind: "saved", children: [], value: data.saved },
+    ].filter(function (g) { return g.value > 0; });
+    var leaves = [];
+    groups.forEach(function (g) {
+      g.children = g.children.map(function (c) { return { label: c.label, value: c.value, kind: g.kind, parent: g }; });
+      leaves = leaves.concat(g.children);
+    });
+    var sources = data.sources.map(function (s) { return { label: s.label, value: s.value, kind: "source" }; });
+    var hub = { label: "Total", value: data.total, kind: "source" };
+    var columns = [sources, [hub], groups, leaves];
+
+    function slot(n) { return Math.max(n.value * scale, LABEL); }
+    function columnHeight(col) { return col.reduce(function (s, n) { return s + slot(n) + GAP; }, -GAP); }
+    var plotH = Math.max.apply(null, columns.map(columnHeight));
+    var span = width - 2 * SIDE - NODE;
+    columns.forEach(function (col, ci) {
+      var yy = TOP + (plotH - columnHeight(col)) / 2;
+      col.forEach(function (n) {
+        n.h = Math.max(n.value * scale, 1.5);
+        n.x = SIDE + [0, 0.27, 0.6, 1][ci] * span;
+        n.y = yy + (slot(n) - n.h) / 2;
+        n.out = n.y;  // where the next outgoing / incoming band attaches
+        n.in = n.y;
+        yy += slot(n) + GAP;
+      });
+    });
+
+    var svg = el("svg", { width: width, height: plotH + 2 * TOP, class: "chart-svg", role: "img",
+      "aria-label": "Money in and where it went, " + money(data.total, true) + " in all" }, container);
+    var tip = tooltip(container);
+    function hover(node, text, value) {
+      node.addEventListener("mousemove", function (ev) {
+        var box = container.getBoundingClientRect();
+        tip.innerHTML = '<div class="tip-head">' + escapeHtml(text) + "</div>" + money(value, true) +
+          " · " + (value / data.total * 100).toFixed(1) + "%";
+        placeTip(tip, container, ev.clientX - box.left, ev.clientY - box.top);
+      });
+      node.addEventListener("mouseleave", function () { tip.style.display = "none"; });
+    }
+    function band(from, to, value, kind) {
+      var h = Math.max(value * scale, 1.5);
+      var x0 = from.x + NODE, x1 = to.x, mid = (x0 + x1) / 2, a = from.out, b = to.in;
+      from.out += value * scale;
+      to.in += value * scale;
+      hover(el("path", { class: "flow-band flow-" + kind, d:
+        "M" + x0 + "," + a + "C" + mid + "," + a + " " + mid + "," + b + " " + x1 + "," + b +
+        "V" + (b + h) + "C" + mid + "," + (b + h) + " " + mid + "," + (a + h) + " " + x0 + "," + (a + h) + "Z",
+      }, svg), from.label + " → " + to.label, value);
+    }
+    sources.forEach(function (s) { band(s, hub, s.value, "source"); });
+    groups.forEach(function (g) { band(hub, g, g.value, g.kind); });
+    leaves.forEach(function (c) { band(c.parent, c, c.value, c.kind); });
+
+    columns.forEach(function (col, ci) {
+      col.forEach(function (n) {
+        hover(el("rect", { x: n.x, y: n.y, width: NODE, height: n.h, rx: Math.min(3, n.h / 2), class: "flow-node flow-" + n.kind }, svg), n.label, n.value);
+        var leftSide = ci === 0;
+        var tx = leftSide ? n.x - 10 : n.x + NODE + 10, ty = n.y + n.h / 2;
+        var anchor = leftSide ? "end" : "start";
+        el("text", { x: tx, y: ty - 3, class: "flow-label", "text-anchor": anchor }, svg).textContent = n.label;
+        el("text", { x: tx, y: ty + 13, class: "flow-amount", "text-anchor": anchor }, svg).textContent = money(n.value, true);
+      });
+    });
+  }
+
   function render(container) {
     var data = DATA[container.dataset.key];
-    if (container.dataset.chart === "bars") renderBars(container, data);
+    var kind = container.dataset.chart;
+    if (kind === "bars") renderBars(container, data);
+    else if (kind === "days") renderDays(container, data);
+    else if (kind === "sankey") renderSankey(container, data);
     else renderLine(container, data);
   }
 

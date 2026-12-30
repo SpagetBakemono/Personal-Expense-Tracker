@@ -170,6 +170,91 @@ def get_month_summary(
     }
 
 
+def get_money_flow(db: Session, start: date, end: date) -> dict:
+    """Where money came from and went in [start, end), for the Flow page's
+    Sankey: {sources, living, non_living: [{label, value}], saved, total}.
+    Both sides always add up to `total`. Categories are net of refunds; one
+    that refunds more than cancelled out can't be drawn as spending, so its
+    surplus comes in on the left as "Paybacks". Spending beyond what came
+    in is "From savings"; the reverse is `saved`."""
+    income: dict[str, Decimal] = defaultdict(lambda: Decimal(0))
+    spent = {False: defaultdict(lambda: Decimal(0)), True: defaultdict(lambda: Decimal(0))}
+    query = select(Transaction).where(Transaction.date >= start, Transaction.date < end)
+    for t in db.scalars(query):
+        name = t.category.name if t.category else None
+        income[name or "Other Income"] += earned_amount(t)
+        spent[bool(t.exclude_from_living)][name or "Uncategorized"] += spend_amount(t)
+
+    def ranked(amounts) -> list[dict]:
+        rows = sorted(((k, v) for k, v in amounts.items() if v > 0), key=lambda kv: -kv[1])
+        return [{"label": k, "value": float(v)} for k, v in rows]
+
+    paybacks = -sum((v for group in spent.values() for v in group.values() if v < 0), Decimal(0))
+    money_out = sum((v for group in spent.values() for v in group.values() if v > 0), Decimal(0))
+    money_in = sum(income.values(), Decimal(0)) + paybacks
+    sources = ranked(income)
+    if paybacks:
+        sources.append({"label": "Paybacks", "value": float(paybacks)})
+    if money_out > money_in:
+        sources.append({"label": "From savings", "value": float(money_out - money_in)})
+    return {
+        "sources": sources,
+        "living": ranked(spent[False]),
+        "non_living": ranked(spent[True]),
+        "saved": float(max(money_in - money_out, Decimal(0))),
+        "total": float(max(money_in, money_out)),
+    }
+
+
+BUDGETS_KEY = "living_budgets"
+
+
+def _saved_budgets(db: Session) -> dict[str, str | None]:
+    row = db.get(Setting, BUDGETS_KEY)
+    return json.loads(row.value) if row else {}
+
+
+def get_budget(db: Session, month: date) -> Decimal | None:
+    """The living budget in force for `month`: the latest one set for that
+    month or an earlier one, so a budget carries on until it's changed and
+    changing it never rewrites past months."""
+    budgets = _saved_budgets(db)
+    in_force = [m for m in budgets if m <= month.strftime("%Y-%m")]
+    value = budgets[max(in_force)] if in_force else None
+    return Decimal(value) if value else None
+
+
+def save_budget(db: Session, month: date, amount: Decimal | None) -> None:
+    """Set the living budget from `month` on. None = no budget from then."""
+    budgets = _saved_budgets(db)
+    budgets[month.strftime("%Y-%m")] = str(amount) if amount else None
+    row = db.get(Setting, BUDGETS_KEY)
+    if row is None:
+        db.add(Setting(key=BUDGETS_KEY, value=json.dumps(budgets)))
+    else:
+        row.value = json.dumps(budgets)
+    db.commit()
+
+
+def get_category_tiles(current: dict[str, Decimal], previous: dict[str, Decimal]) -> list[dict]:
+    """Spending by category with its change since the month before, in whole
+    dollars -- the Dashboard's category tiles."""
+    return [
+        {"name": name, "amount": amount, "change": round(amount - previous.get(name, Decimal(0)))}
+        for name, amount in current.items()
+    ]
+
+
+def get_month_options(first_month: date, this_month: date) -> list[dict]:
+    """Month picker choices, newest first ("October 2026", not "2026-10")."""
+    options = []
+    m = this_month
+    while m >= first_month:
+        options.append({"value": m.strftime("%Y-%m"), "label": m.strftime("%B %Y")})
+        m -= relativedelta(months=1)
+    return options
+
+
 # Every slot but the last is a dedicated hue; the last is the shared
 # "Other". 10 dedicated covers every seeded non-catch-all category.
 MAX_CHART_CATEGORIES = len(CATEGORY_COLOR_SLOTS) - 1

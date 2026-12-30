@@ -9,204 +9,129 @@
 </div>
 {% else %}
 {% include "_sync_alerts.html" %}
+{% set period_path = "/" %}
+{% include "_period.html" %}
 
-{% set _account_qs = "&account_id=" + selected_account_id|string if selected_account_id else "" %}
-<div class="card balance-hero">
-  <div class="balance-hero-head">
-    <p class="stat-label">Total balance{{ " · " + selected_account.name if selected_account else "" }}</p>
+{% set _account_qs = "&account_id=" ~ selected_account_id if selected_account_id else "" %}
+<div class="hero-row {{ 'is-single' if not has_cards }}">
+  <section class="hero">
+    <p>Total balance</p>
     {% include "_balance_toggle.html" %}
-  </div>
-  <p class="stat-value balance-hero-value {{ 'positive' if total_balance >= 0 else 'negative' }}"><span class="balance-amount">{{ total_balance|money }}</span><span class="balance-mask" aria-label="Hidden">$ ••••••</span></p>
+    <p class="hero-value"><span class="balance-amount">{{ total_balance|money_split }}</span><span class="balance-mask" aria-label="Hidden">$ ••••••</span></p>
+    <div class="chart hero-chart" data-chart="days" data-key="balance_days"></div>
+  </section>
+  {% if has_cards %}
+  <section class="hero">
+    <p>Owed on cards</p>
+    <a class="hero-pill" id="show-all" href="/?month={{ month_value }}" {{ "hidden" if not selected_account }}>Show all</a>
+    <p class="hero-value">{{ cards_owed|money_split }}</p>
+    <div class="card-stack">
+      {% for account, balance in card_stack %}
+      {% set _on = selected_account and account.id == selected_account.id %}
+      {# Click filters the page to this card; click again for all accounts. #}
+      <a class="stack-card depth-{{ loop.revindex }} face-{{ account|card_face }}" data-account="{{ account.id }}" {{ 'aria-current=true' if _on }}
+         href="/?month={{ month_value }}{{ '' if _on else '&account_id=%d'|format(account.id) }}"><span>{{ account.name }}</span><span>{{ balance|money_split }}</span></a>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
 </div>
 
-{# Period bar: which month, which account -- one aligned row. #}
-<form class="period-bar" method="get" action="/">
-  <div class="period-month">
-    {% if has_prev_month %}
-    <a href="/?month={{ prev_month_value }}{{ _account_qs }}" class="period-step" aria-label="Previous month">&larr;</a>
-    {% else %}<span class="period-step is-disabled" aria-hidden="true">&larr;</span>{% endif %}
-    <label class="visually-hidden" for="month">Month</label>
-    <select id="month" name="month" onchange="this.form.submit()">
-      {% for opt in month_options %}
-      <option value="{{ opt.value }}" {{ "selected" if opt.value == month_value }}>{{ opt.label }}</option>
-      {% endfor %}
-    </select>
-    {% if not is_current_month %}
-    <a href="/?month={{ next_month_value }}{{ _account_qs }}" class="period-step" aria-label="Next month">&rarr;</a>
-    {% else %}<span class="period-step is-disabled" aria-hidden="true">&rarr;</span>{% endif %}
-  </div>
-  <div class="period-account">
-    <label class="visually-hidden" for="account_id">Account</label>
-    <select id="account_id" name="account_id" onchange="this.form.submit()">
-      <option value="" {{ "selected" if not selected_account }}>All accounts</option>
-      {% for account, _ in balances %}
-      <option value="{{ account.id }}" {{ "selected" if selected_account and account.id == selected_account.id }}>{{ account.name }}</option>
-      {% endfor %}
-    </select>
-  </div>
-  <noscript><button type="submit">Update</button></noscript>
-</form>
-
-<section class="stat-group">
-  <div class="stat-group-head">
-    <h3>Living</h3>
-  </div>
-  <div class="grid">
-    <div class="card">
-      <p class="stat-label">Living expenses</p>
-      <p class="stat-value amount-expense">{{ summary.living_expenses|money }}</p>
-      <p class="stat-sub">Typical ({{ living_expense_avg_months }} mo): {{ living_expense_avg|money }}</p>
-    </div>
-    <div class="card">
-      <p class="stat-label">Living income</p>
-      <p class="stat-value amount-income">{{ summary.living_income|money }}</p>
-      <p class="stat-sub">Typical ({{ living_income_avg_months }} mo): {{ living_income_avg|money }}</p>
-    </div>
-    <div class="card">
-      <p class="stat-label">Living net</p>
-      <p class="stat-value {{ 'positive' if summary.living_net >= 0 else 'negative' }}">{{ summary.living_net|money(signed=True) }}</p>
-      <p class="stat-sub">Typical: {{ (living_income_avg - living_expense_avg)|money(signed=True) }}</p>
-    </div>
-  </div>
-</section>
-
-<section class="stat-group">
-  <div class="stat-group-head">
-    <h3>Total</h3>
-  </div>
-  <div class="grid">
-    <div class="card">
-      <p class="stat-label">Expenses</p>
-      <p class="stat-value amount-expense">{{ summary.expenses|money }}</p>
-      <p class="stat-sub">Typical ({{ expense_avg_months }} mo): {{ expense_avg|money }}</p>
-    </div>
-    <div class="card">
-      <p class="stat-label">Income</p>
-      <p class="stat-value amount-income">{{ summary.income|money }}</p>
-      <p class="stat-sub">Typical ({{ income_avg_months }} mo): {{ income_avg|money }}</p>
-    </div>
-    <div class="card">
-      <p class="stat-label">Net</p>
-      <p class="stat-value {{ 'positive' if summary.net >= 0 else 'negative' }}">{{ summary.net|money(signed=True) }}</p>
-      <p class="stat-sub">Typical: {{ (income_avg - expense_avg)|money(signed=True) }}</p>
-    </div>
-  </div>
-</section>
-
-<section class="category-section">
-  <div class="stat-group-head">
-    <h3>Spending by category</h3>
-  </div>
-
-  <input type="radio" name="dash_scope" id="dash_living" class="toggle-input" checked>
-  <input type="radio" name="dash_scope" id="dash_total" class="toggle-input">
-  <div class="segmented segmented-lg">
+<div id="month-view">
+{# Living / Total: one switch for both the figures and the categories. #}
+<input type="radio" name="dash_scope" id="dash_living" class="toggle-input" checked>
+<input type="radio" name="dash_scope" id="dash_total" class="toggle-input">
+<div class="section-head">
+  <h2>{{ month_name }}{{ " · " ~ selected_account.name if selected_account }}</h2>
+  <div class="segmented segmented-inline">
     <label for="dash_living">Living</label>
     <label for="dash_total">Total</label>
   </div>
+</div>
 
-  <div class="toggle-panel" data-for="dash_living">
-    {% if summary.by_category_living %}
-      {% for name, amount in summary.by_category_living.items() %}
-      <div class="bar-row">
-        <div class="bar-label">{{ name }}</div>
-        <div class="bar-track"><div class="bar-fill" style="width: {{ (amount / max_category_living * 100)|round(1) }}%"></div></div>
-        <div class="bar-amount">{{ amount|money }}</div>
-      </div>
-      {% endfor %}
-    {% else %}
-      <p class="empty">No living expenses logged this month yet.</p>
+{% for scope, expenses, income, net, tiles in scopes %}
+<div class="tile-row" data-for="{{ scope }}">
+  <div class="tile">
+    <p class="tile-label">Expenses{% if scope == "dash_living" and not selected_account %} <a href="/flow?month={{ month_value }}#budget">{{ "Budget " ~ budget|money if budget else "Set budget" }}</a>{% endif %}</p>
+    <p class="tile-value">{{ expenses|money_split }}</p>
+    {% if scope == "dash_living" and budget %}
+    {% set spent = expenses %}{% include "_budget_bar.html" %}
     {% endif %}
   </div>
-  <div class="toggle-panel" data-for="dash_total">
-    {% if summary.by_category %}
-      {% for name, amount in summary.by_category.items() %}
-      <div class="bar-row">
-        <div class="bar-label">{{ name }}</div>
-        <div class="bar-track"><div class="bar-fill" style="width: {{ (amount / max_category * 100)|round(1) }}%"></div></div>
-        <div class="bar-amount">{{ amount|money }}</div>
-      </div>
-      {% endfor %}
-    {% else %}
-      <p class="empty">No expenses logged this month yet.</p>
-    {% endif %}
-  </div>
-</section>
-
-<h2>Accounts</h2>
-{% if balances %}
-<table>
-  <thead><tr><th>Account</th><th>Balance</th></tr></thead>
-  <tbody>
-    {% for account, balance in balances %}
-    <tr>
-      <td>{{ account.name }} <span class="badge">{{ account.type.value.replace('_', ' ') }}</span></td>
-      <td class="{{ 'amount expense' if account.type.value == 'credit_card' and balance > 0 else '' }}">
-        {% if account.type.value == 'credit_card' %}{{ balance|money }} owed{% else %}{{ balance|money }}{% endif %}
-      </td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
-{% else %}
-<p class="empty">No accounts yet. <a href="/accounts/new">Add your first account</a> to get started.</p>
-{% endif %}
-
-{% if pending %}
-<h2>Pending reimbursements</h2>
-<table>
-  <thead><tr><th>Date</th><th>Note</th><th>Amount</th><th class="actions-col"></th></tr></thead>
-  <tbody>
-    {% for t in pending %}
-    <tr>
-      <td>{{ t.date.isoformat() }}</td>
-      <td>{{ t.note or (t.category.name if t.category else '') }}</td>
-      <td class="amount expense">{{ t.amount|money }}</td>
-      <td class="actions-col">
-        <form method="post" action="/transactions/{{ t.id }}/mark-reimbursed" style="margin:0;display:inline;">
-          <button type="submit" class="btn-sm btn-sm-accent">Mark received</button>
-        </form>
-      </td>
-    </tr>
-    {% endfor %}
-  </tbody>
-</table>
-{% endif %}
+  <div class="tile"><p class="tile-label">Income</p><p class="tile-value">{{ income|money_split }}</p></div>
+  <div class="tile"><p class="tile-label">Net</p><p class="tile-value {{ 'positive' if net >= 0 else 'negative' }}">{{ net|money_split(signed=True) }}</p></div>
+</div>
+{% endfor %}
 
 {% set _txns = summary.transactions if show_all_transactions else summary.transactions[:recent_limit] %}
-<div class="section-head" id="transactions">
-  <h2>Transactions</h2>
-  {% if summary.transactions|length > recent_limit %}
-  {% if show_all_transactions %}
-  <a class="section-link" href="/?month={{ month_value }}{{ _account_qs }}#transactions">Show less</a>
-  {% else %}
-  <a class="section-link" href="/?month={{ month_value }}{{ _account_qs }}&all=1#transactions">View all ({{ summary.transactions|length }})</a>
-  {% endif %}
-  {% endif %}
-</div>
-{% if summary.transactions %}
-<div class="txn-list">
-  {% for t in _txns %}
-  <a class="txn-card" href="/transactions/{{ t.id }}/edit">
-    <div class="txn-main">
-      <p class="txn-title">{{ t.note or (t.category.name if t.category else t.type.value|capitalize) }}</p>
-      <p class="txn-sub">
-        {% if t.type.value == 'transfer' %}{{ t.account.name }} &rarr; {{ t.to_account.name if t.to_account else '—' }}{% else %}{{ t.account.name }}{% if t.category and t.note %} · {{ t.category.name }}{% endif %}{% endif %}
-        {% if t.is_refund %}<span class="badge">refund</span>{% endif %}
-        {% if t.pending %}<span class="badge badge-pending">pending</span>{% endif %}
-        {% if t.exclude_from_living %}<span class="badge">one-off</span>{% endif %}
-      </p>
+<div class="split-row {{ 'is-long' if show_all_transactions }}">
+  <section class="card" id="transactions">
+    <div class="section-head">
+      <h2>Transactions</h2>
+      {% if summary.transactions|length > recent_limit %}
+      {% if show_all_transactions %}
+      <a class="section-link" href="/?month={{ month_value }}{{ _account_qs }}#transactions">Show less</a>
+      {% else %}
+      <a class="section-link" href="/?month={{ month_value }}{{ _account_qs }}&all=1#transactions">View all ({{ summary.transactions|length }})</a>
+      {% endif %}
+      {% endif %}
     </div>
-    <div class="txn-side">
-      <p class="amount {{ t.type.value }}">{{ t.amount|money }}</p>
-      <p class="txn-sub">{{ t.date.strftime("%a, %d %b %Y") }}</p>
-    </div>
-  </a>
+    {% for t in _txns %}
+    <a class="txn-row" href="/transactions/{{ t.id }}/edit">
+      <span class="txn-main">
+        <span class="txn-title">{{ t.note or (t.category.name if t.category else t.type.value|capitalize) }}</span>
+        <span class="txn-sub">{{ t.date.strftime("%a, %d %b") }} · {{ t.account.name }}{% if t.to_account %} &rarr; {{ t.to_account.name }}{% elif t.category and t.note %} · {{ t.category.name }}{% endif %}</span>
+      </span>
+      {% if t.is_refund %}<span class="tag">Refund</span>{% endif %}
+      {% if t.exclude_from_living %}<span class="tag">One-off</span>{% endif %}
+      {% if t.pending %}<span class="tag tag-pending">Pending</span>{% endif %}
+      <span class="txn-amount {{ 'amount-income' if t.type.value == 'income' }}">{{ "+" if t.type.value == "income" }}{{ t.amount|money_split }}</span>
+    </a>
+    {% else %}
+    <p class="empty">No transactions yet this month{{ " for " + selected_account.name if selected_account else "" }}.</p>
+    {% endfor %}
+  </section>
+
+  {% macro category_tile(c) %}
+  <div class="tile">
+    <p class="tile-label">{{ c.name }}</p>
+    <p class="tile-value">{{ c.amount|money_split }}</p>
+    <p class="tile-sub">{% if c.change %}<span class="{{ 'negative' if c.change > 0 else 'positive' }}">{{ "↗" if c.change > 0 else "↘" }} ${{ "{:,}".format(c.change|abs) }}</span> vs {{ prev_month_name }}{% else %}Same as {{ prev_month_name }}{% endif %}</p>
+  </div>
+  {% endmacro %}
+  {% for scope, expenses, income, net, tiles in scopes %}
+  <div class="tile-col" data-for="{{ scope }}">
+    <div class="tile-grid {{ 'is-full' if tiles|length > 6 }}">{% for c in tiles[:8] %}{{ category_tile(c) }}{% else %}<p class="empty">No spending yet this month.</p>{% endfor %}</div>
+    {% if tiles|length > 8 %}
+    <details class="tile tile-more">
+      <summary><span>{{ tiles|length - 8 }} more</span><span>{{ tiles[8:]|sum(attribute="amount")|money_split }}</span></summary>
+      {% for c in tiles[8:] %}<p><span>{{ c.name }}</span><span>{{ c.amount|money_split }}</span></p>{% endfor %}
+    </details>
+    {% endif %}
+  </div>
   {% endfor %}
 </div>
-{% else %}
-<p class="empty">No transactions yet this month{{ " for " + selected_account.name if selected_account else "" }}.</p>
+
+{% if pending %}
+<section class="card">
+  <h2>Owed to you</h2>
+  {% for t in pending %}
+  <div class="txn-row">
+    <span class="txn-main">
+      <span class="txn-title">{{ t.note or (t.category.name if t.category else '') }}</span>
+      <span class="txn-sub">{{ t.date.strftime("%a, %d %b %Y") }}</span>
+    </span>
+    <span class="txn-amount">{{ t.amount|money_split }}</span>
+    <form method="post" action="/transactions/{{ t.id }}/mark-reimbursed"><button type="submit" class="btn-sm btn-sm-accent">Mark received</button></form>
+  </div>
+  {% endfor %}
+</section>
 {% endif %}
 
+</div>
+
+<script type="application/json" id="chart-data">{{ charts|tojson }}</script>
+<script src="/static/charts.js?v={{ static_version('charts.js') }}"></script>
+<script src="/static/dashboard.js?v={{ static_version('dashboard.js') }}"></script>
 {% endif %}
 {% endblock %}

@@ -16,7 +16,7 @@ fix it in the same change that makes it stale.
   answer-counting through `git add -p`) before trusting a split actually
   landed the right hunks in the right commit.
 - Smoke-test before every push: start the server, hit the main routes
-  (`/`, `/trends`, `/accounts`, `/manual`), confirm 200s, check
+  (`/`, `/trends`, `/flow`, `/accounts`, `/manual`), confirm 200s, check
   actual rendered content where a change could plausibly break rendering.
   This has caught real bugs (a 422 on an empty query param, a template
   reading the wrong field) before they reached `main`.
@@ -75,6 +75,23 @@ fix it in the same change that makes it stale.
   10 dedicated `--cat-N` slots plus Other, enough for every seeded
   category; adding categories past that needs more validated slots.
   "Other" / "Other Income" are never offered -- they always fold.
+- Flow page (`/flow`, `get_money_flow`): Sankey of sources -> total ->
+  Living / Non-living / Saved -> categories. Both sides must always sum to
+  `total`. A category whose refunds exceed its spending (usually
+  uncategorized paybacks) can't be drawn as spending, so it enters on the
+  left as "Paybacks" -- so its Living figure can be higher than the
+  Dashboard's by exactly that much.
+- The Dashboard's stacked cards are links that filter by `account_id`
+  ("Show all" clears it). `dashboard.js` swaps `#month-view` in place so the
+  slide is plain CSS clipped by the panel -- a cross-page view transition was
+  tried and drew cards outside it.
+- Card faces are drawn in CSS (`.face-*`), no image files. `card_face` in
+  `templating.py` picks one by a word in the account name ("BofA CC" is the
+  user's Columbia card), else a plain face.
+- Budget: one living-spend amount per month, in `settings` as
+  `living_budgets` ({"2026-12": "4000.00"}). The latest one at or before a
+  month applies, so it carries forward and never rewrites the past; null
+  means removed from then on. Set on Flow, shown on Flow and the Dashboard.
 - The colors (`CATEGORY_COLOR_SLOTS`) come from the app's palette family
   and passed the dataviz validator only for *adjacent* slots -- so charts
   stack series in that fixed order, never sorted by amount.
@@ -84,16 +101,21 @@ fix it in the same change that makes it stale.
 - UI is shared with the Clearbook capstone (../Expense-Tracker-Capstone) and
   was ported from it: light/dark theme tokens in `style.css` (never
   hard-code a color; `theme.js` + `_theme_toggle.html`), the `money` Jinja
-  filter, the Dashboard period bar + Living/Total sections, one-line
+  filter, the month heading (`_period.html`), the Dashboard gradient panels + tiles, one-line
   Accounts rows (Disconnect lives on the account's Edit page), 44px flat
   form controls, friendly 404/500 pages (`error.html`), chart category
-  colors as `var(--cat-N)`. Keep the two in step when changing UI.
+  colors as `var(--cat-N)`. The Dec 2026 redesign (pill nav, gradient
+  panels, tiles, Flow, budgets) is in Clearbook-Local but *not* yet in the
+  capstone. Keep the two in step when changing UI.
 - Clearbook-Local (../Clearbook-Local) is the shareable Mac-app edition
   of this tracker (own Plaid keys via a setup screen, data in
   ~/Library/Application Support/Clearbook). Port every UI *and* bank-sync
   change there too -- multi-user, so scope any new query to
   `account.user_id` / `owned_account_ids` -- then rebuild its zip with
-  `build_mac_app.sh`. It was fully in step as of 2026-10-28.
+  `build_mac_app.sh`. It was fully in step as of 2026-12-29,
+  except `snapshot.py` (personal only).
+- Every nav tab has the same left/right edges (1120px `.container`, stable
+  scrollbar gutter); don't give a tab its own narrower column.
 - The user prefers few words in the UI; don't add explanatory copy.
 - An eye toggle hides the total balance (Dashboard) and the balance chart
   (Trends): `data-hide-balance` on `<html>`, set from localStorage by
@@ -102,16 +124,18 @@ fix it in the same change that makes it stale.
 - Palette: "Dark Green Tropical" -- navy `#13243B`, dark green `#153D35`,
   green `#1D8B65`, teal `#2C9D90`, off-white `#F3F3F1` (tokens at the top
   of `style.css`). User-chosen; don't swap it out.
-- Trends charts are drawn client-side by `app/static/charts.js` (plain
+- Charts (Trends, Dashboard, Flow) are drawn client-side by `app/static/charts.js` (plain
   SVG, no chart library -- keep third-party JS out of an app holding bank
   tokens). The route passes plain data via a `|tojson` script blob.
   Every chart needs a real Y-axis; the balance chart starts at $0 and the
   mouse wheel zooms its floor.
-- Nav order is Dashboard > Trends > Accounts > Manual (user-specified).
+- Nav order is Dashboard > Trends > Flow > Accounts > Manual (user-specified,
+  Flow added Dec 2026).
   "Manual" is the hand-entry form (cash, or anything the sync can't see);
   `/transactions/new` and the old `/import` URLs redirect there.
 - "Living" comes first (and is the default) wherever Living/Total toggles
-  appear. Toggles are full-width `.segmented` rows (CSS radio + `~`, no
+  appear. On the Dashboard one switch drives both the figures and the
+  categories. Toggles are `.segmented` rows (CSS radio + `~`, no
   JS; per-id rules in `style.css`).
 
 ## Importing transactions
@@ -157,6 +181,12 @@ skipped if unset/missing, never raises. Figures must match the Dashboard
 and Trends to the cent (it rounds like the `money` filter); aggregates and
 display text only -- no tokens, Plaid ids, account ids or masks.
 
+- A transfer needs two different accounts (form and route both check): one
+  from a card to itself nets to zero and hid a real card payment. When
+  an incoming card payment is edited into a transfer, its Plaid id moves to
+  `plaid_pair_transaction_id`, so the checking side adopts the row when it
+  syncs instead of posting a second one.
+
 Anything before an account's `opening_balance_date` is ignored. Two
 earlier import paths were removed once every bank account was on Plaid:
 a Chrome capture extension, and Gemini-parsed statement paste with a
@@ -190,8 +220,13 @@ them without asking:
 
 ## Misc
 
-- On macOS there's a separate double-clickable launcher app installed in
-  `~/Applications` (outside this repo) that starts the server and opens
-  Chrome -- see `launch.command` for the script it's built from.
+- On macOS there's a separate double-clickable launcher app in
+  `~/Applications` (outside this repo): a stay-open AppleScript applet whose
+  `Contents/Resources/start.sh` starts the server and opens Chrome. It must
+  stay open while the server runs -- macOS 27 force-quits anything an app
+  leaves behind when it exits (nohup, setsid and launchctl don't help).
+  Re-clicking it reopens the page; quitting it stops the server. Its log is
+  `.launch.log`. After editing it, re-sign (`codesign --force --deep -s -`);
+  macOS then asks for Documents access again.
 - The app calls no LLM API. (`google-genai` was used by the removed
   statement parser; `anthropic` was an unused scaffold leftover.)
